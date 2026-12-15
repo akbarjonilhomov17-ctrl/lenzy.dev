@@ -1,0 +1,102 @@
+{
+  "entities": {
+    "ContactSubmission": {
+      "title": "ContactSubmission",
+      "description": "AES-256-GCM encrypted contact submission containing sealed Telegram and Gmail coordinates.",
+      "type": "object",
+      "properties": {
+        "ciphertext": {
+          "type": "string",
+          "description": "Base64-encoded AES-256-GCM ciphertext of the contact payload.",
+          "minLength": 16,
+          "maxLength": 2048,
+          "pattern": "^[A-Za-z0-9+/=]+$"
+        },
+        "iv": {
+          "type": "string",
+          "description": "Base64-encoded 12-byte initialization vector.",
+          "minLength": 12,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9+/=]+$"
+        },
+        "authTag": {
+          "type": "string",
+          "description": "Base64-encoded 16-byte GCM authentication tag.",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9+/=]+$"
+        },
+        "integrityHash": {
+          "type": "string",
+          "description": "Hex-encoded SHA-256 digest of the encrypted envelope.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "algorithm": {
+          "type": "string",
+          "description": "Authenticated encryption algorithm identifier.",
+          "enum": ["AES-256-GCM"]
+        },
+        "keyVersion": {
+          "type": "string",
+          "description": "Server key slot version.",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^v[0-9]+$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Moderation/read state managed by portfolio owner.",
+          "enum": ["unread", "reviewed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned submission timestamp."
+        }
+      },
+      "required": [
+        "ciphertext",
+        "iv",
+        "authTag",
+        "integrityHash",
+        "algorithm",
+        "keyVersion",
+        "status",
+        "createdAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted portfolio owner record for RBAC verification.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner"]
+        }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/contact_submissions/{submissionId}": {
+      "schema": {
+        "$ref": "#/entities/ContactSubmission"
+      },
+      "description": "Encrypted dropbox for visitor Telegram & Gmail contact submissions. Public create with strict schema validation; owner-only read, update, and delete."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Owner access list."
+    }
+  }
+}

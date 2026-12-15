@@ -1,0 +1,103 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all reads and writes by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 8 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'akbarjonilhomov17@gmail.com' ||
+        request.auth.token.email == 'lenzydev@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidBase64(val, minLen, maxLen) {
+      return val is string
+        && val.size() >= minLen
+        && val.size() <= maxLen
+        && val.matches('^[A-Za-z0-9+/=]+$');
+    }
+
+    function isValidContactSubmission(data) {
+      return data.keys().hasAll([
+          'ciphertext', 'iv', 'authTag', 'integrityHash',
+          'algorithm', 'keyVersion', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ciphertext', 'iv', 'authTag', 'integrityHash',
+          'algorithm', 'keyVersion', 'status', 'createdAt'
+        ])
+        && isValidBase64(data.ciphertext, 16, 2048)
+        && isValidBase64(data.iv, 12, 64)
+        && isValidBase64(data.authTag, 16, 64)
+        && data.integrityHash is string
+        && data.integrityHash.size() == 64
+        && data.integrityHash.matches('^[a-f0-9]{64}$')
+        && data.algorithm is string
+        && data.algorithm == 'AES-256-GCM'
+        && data.keyVersion is string
+        && data.keyVersion.size() >= 2
+        && data.keyVersion.size() <= 16
+        && data.keyVersion.matches('^v[0-9]+$')
+        && data.status is string
+        && data.status in ['unread', 'reviewed']
+        && data.createdAt is timestamp;
+    }
+
+    // Encrypted contact submissions dropbox
+    match /contact_submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && isOwner();
+      allow list: if isOwner();
+
+      // Visitors can submit encrypted contact envelopes with strict schema & timestamp integrity
+      allow create: if isValidId(submissionId)
+        && isValidContactSubmission(incoming())
+        && incoming().status == 'unread'
+        && incoming().createdAt == request.time;
+
+      // Owner can mark submissions as reviewed while keeping encrypted payload & createdAt immutable
+      allow update: if isValidId(submissionId)
+        && isOwner()
+        && isValidContactSubmission(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+        && incoming().createdAt == existing().createdAt
+        && incoming().ciphertext == existing().ciphertext
+        && incoming().iv == existing().iv
+        && incoming().authTag == existing().authTag
+        && incoming().integrityHash == existing().integrityHash;
+
+      allow delete: if isValidId(submissionId) && isOwner();
+    }
+
+    // Trusted admins directory (provisioned out-of-band, read-only for self)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isSignedIn() && request.auth.uid == adminId;
+      allow list, write: if false;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "lenzy_dev — Web & Roblox Developer",
+  "description": "Modern dark glassmorphism portfolio for lenzy_dev — Full-Stack Web & Roblox Developer with interactive 3D showcase, live Roblox account integration, and AES-256-GCM encrypted contact system.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
