@@ -127,7 +127,7 @@ export function Hero3DCanvas() {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(width, height);
+    renderer.setSize(width, height, false);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.display = 'block';
@@ -394,15 +394,25 @@ export function Hero3DCanvas() {
     };
     renderer.domElement.addEventListener('pointermove', onPointerMove, { passive: true });
 
-    // Handle Resize cleanly
-    const resizeObserver = new ResizeObserver(() => {
-      if (!container) return;
-      const w = container.clientWidth;
-      const h = container.clientHeight;
-      if (w <= 0 || h <= 0) return;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+    // Handle Resize cleanly via rAF to prevent ResizeObserver feedback loops
+    let resizeRafId = 0;
+    let lastObservedW = width;
+    let lastObservedH = height;
+    const resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const w = Math.round(entry.contentRect.width);
+      const h = Math.round(entry.contentRect.height);
+      if (w <= 0 || h <= 0 || (w === lastObservedW && h === lastObservedH)) return;
+      lastObservedW = w;
+      lastObservedH = h;
+      cancelAnimationFrame(resizeRafId);
+      resizeRafId = requestAnimationFrame(() => {
+        if (disposed) return;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h, false);
+      });
     });
     resizeObserver.observe(container);
 
@@ -506,6 +516,7 @@ export function Hero3DCanvas() {
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
+      cancelAnimationFrame(resizeRafId);
       clearTimeout(frameId);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
@@ -552,7 +563,7 @@ export function Hero3DCanvas() {
       />
 
       {/* Isolated WebGL canvas mount */}
-      <div ref={mountRef} className="w-full h-full min-h-[380px] sm:min-h-[460px] lg:min-h-[540px] cursor-grab active:cursor-grabbing" />
+      <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing" />
 
       {/* Top-Left minimalist spec label (no pulsing dots, solid rgba surface) */}
       <div className="pointer-events-none absolute top-4 left-4 px-3 py-1.5 rounded-lg bg-[#0B0C10]/85 border border-white/10 text-xs text-zinc-300 flex items-center gap-2">
