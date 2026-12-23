@@ -71,7 +71,7 @@ export default function App() {
                   initial={{ opacity: 0, scale: 0.98 }}
                   animate={{ opacity: 1, scale: 1 }}
                   transition={{ duration: 0.55, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
-                  className="lg:col-span-6 flex"
+                  className="lg:col-span-6 w-full min-w-0"
                 >
                   <Hero3DCanvas />
                 </motion.div>

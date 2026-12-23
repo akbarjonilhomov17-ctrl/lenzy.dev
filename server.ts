@@ -205,7 +205,56 @@ async function verifyOwnerFirebaseToken(idToken: string): Promise<{ email: strin
   return { email: normalizedEmail };
 }
 
+const ROBLOX_FETCH_HEADERS = {
+  Accept: 'application/json',
+  'User-Agent': 'lenzy-dev-portfolio/1.0',
+};
+
+function toRobloxSlug(name: string): string {
+  return (
+    name
+      .trim()
+      .replace(/[^a-zA-Z0-9\s-]/g, '')
+      .replace(/\s+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '') || 'Experience'
+  );
+}
+
 // Cached Roblox profile lookup for lenzy_dev
+interface RobloxGameItem {
+  id: number;
+  name: string;
+  description: string;
+  placeVisits: number;
+  rootPlaceId: number | null;
+  url: string;
+  iconUrl: string | null;
+}
+
+async function fetchRobloxGameIcons(universeIds: number[]): Promise<Map<number, string>> {
+  const map = new Map<number, string>();
+  if (universeIds.length === 0) return map;
+  try {
+    const res = await fetch(
+      `https://thumbnails.roblox.com/v1/games/icons?universeIds=${universeIds.join(',')}&returnPolicy=PlaceHolder&size=512x512&format=Png&isCircular=false`,
+      { headers: ROBLOX_FETCH_HEADERS, signal: AbortSignal.timeout(7000) },
+    );
+    if (!res.ok) return map;
+    const json = (await res.json()) as {
+      data?: Array<{ targetId?: number; state?: string; imageUrl?: string }>;
+    };
+    for (const item of json.data ?? []) {
+      if (item.targetId && item.state === 'Completed' && item.imageUrl) {
+        map.set(item.targetId, item.imageUrl);
+      }
+    }
+  } catch {
+    // Non-fatal; frontend falls back cleanly
+  }
+  return map;
+}
+
 interface RobloxProfileData {
   available: boolean;
   username: string;
@@ -218,29 +267,29 @@ interface RobloxProfileData {
   avatarUrl: string | null;
   followersCount: number | null;
   friendsCount: number | null;
-  games: Array<{
-    id: number;
-    name: string;
-    placeVisits: number;
-    rootPlaceId: number | null;
-  }>;
+  games: RobloxGameItem[];
   profileUrl: string;
   fetchedAt: string;
 }
 
-let robloxCache: { data: RobloxProfileData; expiresAt: number } | null = null;
+let robloxCache: { data: RobloxProfileData; expiresAt: number; fetchedAtMs: number } | null =
+  null;
+let lastGoodRobloxProfile: RobloxProfileData | null = null;
 
-async function fetchLiveRobloxProfile(username: string): Promise<RobloxProfileData> {
+async function fetchLiveRobloxProfile(
+  username: string,
+  forceRefresh = false,
+): Promise<RobloxProfileData> {
   const now = Date.now();
-  if (robloxCache && now < robloxCache.expiresAt) {
+  if (robloxCache && ((!forceRefresh && now < robloxCache.expiresAt) || now - robloxCache.fetchedAtMs < 10_000)) {
     return robloxCache.data;
   }
 
-  const fallback: RobloxProfileData = {
+  const fallback: RobloxProfileData = lastGoodRobloxProfile ?? {
     available: false,
     username,
     displayName: username,
-    userId: null,
+    userId: 11153983871,
     description: '',
     created: null,
     hasVerifiedBadge: false,
@@ -249,16 +298,16 @@ async function fetchLiveRobloxProfile(username: string): Promise<RobloxProfileDa
     followersCount: null,
     friendsCount: null,
     games: [],
-    profileUrl: `https://www.roblox.com/search/users?keyword=${encodeURIComponent(username)}`,
+    profileUrl: 'https://www.roblox.com/users/11153983871/profile',
     fetchedAt: new Date().toISOString(),
   };
 
   try {
     const lookupRes = await fetch('https://users.roblox.com/v1/usernames/users', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...ROBLOX_FETCH_HEADERS, 'Content-Type': 'application/json' },
       body: JSON.stringify({ usernames: [username], excludeBannedUsers: false }),
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(7000),
     });
 
     if (!lookupRes.ok) {
@@ -275,25 +324,30 @@ async function fetchLiveRobloxProfile(username: string): Promise<RobloxProfileDa
 
     const userId = match.id;
     const [detailRes, thumbRes, followersRes, friendsRes, gamesRes] = await Promise.allSettled([
-      fetch(`https://users.roblox.com/v1/users/${userId}`, { signal: AbortSignal.timeout(6000) }),
+      fetch(`https://users.roblox.com/v1/users/${userId}`, {
+        headers: ROBLOX_FETCH_HEADERS,
+        signal: AbortSignal.timeout(7000),
+      }),
       fetch(
         `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=420x420&format=Png&isCircular=false`,
-        { signal: AbortSignal.timeout(6000) },
+        { headers: ROBLOX_FETCH_HEADERS, signal: AbortSignal.timeout(7000) },
       ),
       fetch(`https://friends.roblox.com/v1/users/${userId}/followers/count`, {
-        signal: AbortSignal.timeout(6000),
+        headers: ROBLOX_FETCH_HEADERS,
+        signal: AbortSignal.timeout(7000),
       }),
       fetch(`https://friends.roblox.com/v1/users/${userId}/friends/count`, {
-        signal: AbortSignal.timeout(6000),
+        headers: ROBLOX_FETCH_HEADERS,
+        signal: AbortSignal.timeout(7000),
       }),
       fetch(
         `https://games.roblox.com/v2/users/${userId}/games?accessFilter=2&limit=10&sortOrder=Desc`,
-        { signal: AbortSignal.timeout(6000) },
+        { headers: ROBLOX_FETCH_HEADERS, signal: AbortSignal.timeout(7000) },
       ),
     ]);
 
-    let description = '';
-    let created: string | null = null;
+    let description = lastGoodRobloxProfile?.description ?? '';
+    let created: string | null = lastGoodRobloxProfile?.created ?? null;
     let isBanned = false;
     let displayName = match.displayName || match.name;
     let hasVerifiedBadge = Boolean(match.hasVerifiedBadge);
@@ -315,7 +369,7 @@ async function fetchLiveRobloxProfile(username: string): Promise<RobloxProfileDa
       }
     }
 
-    let avatarUrl: string | null = null;
+    let avatarUrl: string | null = lastGoodRobloxProfile?.avatarUrl ?? null;
     if (thumbRes.status === 'fulfilled' && thumbRes.value.ok) {
       const thumbJson = (await thumbRes.value.json()) as {
         data?: Array<{ state?: string; imageUrl?: string }>;
@@ -326,34 +380,49 @@ async function fetchLiveRobloxProfile(username: string): Promise<RobloxProfileDa
       }
     }
 
-    let followersCount: number | null = null;
+    let followersCount: number | null =
+      lastGoodRobloxProfile?.userId === userId ? lastGoodRobloxProfile.followersCount : null;
     if (followersRes.status === 'fulfilled' && followersRes.value.ok) {
       const fJson = (await followersRes.value.json()) as { count?: number };
       if (typeof fJson.count === 'number') followersCount = fJson.count;
     }
 
-    let friendsCount: number | null = null;
+    let friendsCount: number | null =
+      lastGoodRobloxProfile?.userId === userId ? lastGoodRobloxProfile.friendsCount : null;
     if (friendsRes.status === 'fulfilled' && friendsRes.value.ok) {
       const frJson = (await friendsRes.value.json()) as { count?: number };
       if (typeof frJson.count === 'number') friendsCount = frJson.count;
     }
 
-    let games: RobloxProfileData['games'] = [];
+    let games: RobloxGameItem[] =
+      lastGoodRobloxProfile?.userId === userId ? lastGoodRobloxProfile.games : [];
     if (gamesRes.status === 'fulfilled' && gamesRes.value.ok) {
       const gJson = (await gamesRes.value.json()) as {
         data?: Array<{
           id: number;
           name?: string;
+          description?: string | null;
           placeVisits?: number;
           rootPlace?: { id?: number };
         }>;
       };
-      games = (gJson.data ?? []).map((g) => ({
-        id: g.id,
-        name: g.name ?? 'Roblox Experience',
-        placeVisits: typeof g.placeVisits === 'number' ? g.placeVisits : 0,
-        rootPlaceId: g.rootPlace?.id ?? null,
-      }));
+      if (Array.isArray(gJson.data)) {
+        const iconMap = await fetchRobloxGameIcons(gJson.data.map((g) => g.id));
+        games = gJson.data.map((g) => {
+          const name = g.name ?? 'Roblox Experience';
+          const rootPlaceId = g.rootPlace?.id ?? null;
+          const placeTarget = rootPlaceId ?? g.id;
+          return {
+            id: g.id,
+            name,
+            description: (g.description ?? '').trim(),
+            placeVisits: typeof g.placeVisits === 'number' ? g.placeVisits : 0,
+            rootPlaceId,
+            url: `https://www.roblox.com/games/${placeTarget}/${encodeURIComponent(toRobloxSlug(name))}`,
+            iconUrl: iconMap.get(g.id) ?? null,
+          };
+        });
+      }
     }
 
     const result: RobloxProfileData = {
@@ -373,7 +442,8 @@ async function fetchLiveRobloxProfile(username: string): Promise<RobloxProfileDa
       fetchedAt: new Date().toISOString(),
     };
 
-    robloxCache = { data: result, expiresAt: now + 5 * 60 * 1000 };
+    lastGoodRobloxProfile = result;
+    robloxCache = { data: result, expiresAt: now + 5 * 60 * 1000, fetchedAtMs: now };
     return result;
   } catch {
     return fallback;
@@ -394,25 +464,28 @@ interface RobloxCommunityData {
     username: string;
     displayName: string;
   } | null;
-  games: Array<{
-    id: number;
-    name: string;
-    placeVisits: number;
-    rootPlaceId: number | null;
-  }>;
+  games: RobloxGameItem[];
   shareUrl: string;
   communityUrl: string;
 }
 
-let communityCache: { data: RobloxCommunityData; expiresAt: number } | null = null;
+let communityCache: { data: RobloxCommunityData; expiresAt: number; fetchedAtMs: number } | null =
+  null;
+let lastGoodCommunity: RobloxCommunityData | null = null;
 
-async function fetchLiveRobloxCommunity(groupId: number): Promise<RobloxCommunityData> {
+async function fetchLiveRobloxCommunity(
+  groupId: number,
+  forceRefresh = false,
+): Promise<RobloxCommunityData> {
   const now = Date.now();
-  if (communityCache && now < communityCache.expiresAt) {
+  if (
+    communityCache &&
+    ((!forceRefresh && now < communityCache.expiresAt) || now - communityCache.fetchedAtMs < 10_000)
+  ) {
     return communityCache.data;
   }
 
-  const fallback: RobloxCommunityData = {
+  const fallback: RobloxCommunityData = lastGoodCommunity ?? {
     available: false,
     id: groupId,
     name: 'LENZY BLOX STUDIO',
@@ -423,22 +496,23 @@ async function fetchLiveRobloxCommunity(groupId: number): Promise<RobloxCommunit
     iconUrl: null,
     owner: null,
     games: [],
-    shareUrl: `https://www.roblox.com/share/g/${groupId}`,
-    communityUrl: `https://www.roblox.com/communities/${groupId}`,
+    shareUrl: `https://www.roblox.com/communities/${groupId}/LENZY-BLOX-STUDIO`,
+    communityUrl: `https://www.roblox.com/communities/${groupId}/LENZY-BLOX-STUDIO`,
   };
 
   try {
     const [groupRes, iconRes, gamesRes] = await Promise.allSettled([
       fetch(`https://groups.roblox.com/v1/groups/${groupId}`, {
-        signal: AbortSignal.timeout(6000),
+        headers: ROBLOX_FETCH_HEADERS,
+        signal: AbortSignal.timeout(7000),
       }),
       fetch(
         `https://thumbnails.roblox.com/v1/groups/icons?groupIds=${groupId}&size=420x420&format=Png&isCircular=false`,
-        { signal: AbortSignal.timeout(6000) },
+        { headers: ROBLOX_FETCH_HEADERS, signal: AbortSignal.timeout(7000) },
       ),
       fetch(
         `https://games.roblox.com/v2/groups/${groupId}/games?accessFilter=2&limit=10&sortOrder=Desc`,
-        { signal: AbortSignal.timeout(6000) },
+        { headers: ROBLOX_FETCH_HEADERS, signal: AbortSignal.timeout(7000) },
       ),
     ]);
 
@@ -456,7 +530,7 @@ async function fetchLiveRobloxCommunity(groupId: number): Promise<RobloxCommunit
       owner?: { userId: number; username: string; displayName: string } | null;
     };
 
-    let iconUrl: string | null = null;
+    let iconUrl: string | null = lastGoodCommunity?.iconUrl ?? null;
     if (iconRes.status === 'fulfilled' && iconRes.value.ok) {
       const iconJson = (await iconRes.value.json()) as {
         data?: Array<{ state?: string; imageUrl?: string }>;
@@ -467,28 +541,44 @@ async function fetchLiveRobloxCommunity(groupId: number): Promise<RobloxCommunit
       }
     }
 
-    let games: RobloxCommunityData['games'] = [];
+    let games: RobloxGameItem[] = lastGoodCommunity?.games ?? [];
     if (gamesRes.status === 'fulfilled' && gamesRes.value.ok) {
       const gamesJson = (await gamesRes.value.json()) as {
         data?: Array<{
           id: number;
           name?: string;
+          description?: string | null;
           placeVisits?: number;
           rootPlace?: { id?: number };
         }>;
       };
-      games = (gamesJson.data ?? []).map((g) => ({
-        id: g.id,
-        name: g.name ?? 'Roblox Experience',
-        placeVisits: typeof g.placeVisits === 'number' ? g.placeVisits : 0,
-        rootPlaceId: g.rootPlace?.id ?? null,
-      }));
+      if (Array.isArray(gamesJson.data)) {
+        const iconMap = await fetchRobloxGameIcons(gamesJson.data.map((g) => g.id));
+        games = gamesJson.data.map((g) => {
+          const name = g.name ?? 'Roblox Experience';
+          const rootPlaceId = g.rootPlace?.id ?? null;
+          const placeTarget = rootPlaceId ?? g.id;
+          return {
+            id: g.id,
+            name,
+            description: (g.description ?? '').trim(),
+            placeVisits: typeof g.placeVisits === 'number' ? g.placeVisits : 0,
+            rootPlaceId,
+            url: `https://www.roblox.com/games/${placeTarget}/${encodeURIComponent(toRobloxSlug(name))}`,
+            iconUrl: iconMap.get(g.id) ?? null,
+          };
+        });
+      }
     }
+
+    const resolvedId = groupData.id ?? groupId;
+    const resolvedName = groupData.name ?? 'LENZY BLOX STUDIO';
+    const canonicalCommunityUrl = `https://www.roblox.com/communities/${resolvedId}/${encodeURIComponent(toRobloxSlug(resolvedName))}`;
 
     const result: RobloxCommunityData = {
       available: true,
-      id: groupData.id ?? groupId,
-      name: groupData.name ?? 'LENZY BLOX STUDIO',
+      id: resolvedId,
+      name: resolvedName,
       description: groupData.description ?? '',
       memberCount: typeof groupData.memberCount === 'number' ? groupData.memberCount : null,
       publicEntryAllowed: Boolean(groupData.publicEntryAllowed),
@@ -496,11 +586,12 @@ async function fetchLiveRobloxCommunity(groupId: number): Promise<RobloxCommunit
       iconUrl,
       owner: groupData.owner ?? null,
       games,
-      shareUrl: `https://www.roblox.com/share/g/${groupId}`,
-      communityUrl: `https://www.roblox.com/communities/${groupId}`,
+      shareUrl: canonicalCommunityUrl,
+      communityUrl: canonicalCommunityUrl,
     };
 
-    communityCache = { data: result, expiresAt: now + 5 * 60 * 1000 };
+    lastGoodCommunity = result;
+    communityCache = { data: result, expiresAt: now + 5 * 60 * 1000, fetchedAtMs: now };
     return result;
   } catch {
     return fallback;
@@ -524,11 +615,13 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, encryptionMode: 'AES-256-GCM', persistentKeyConfigured: persistent });
   });
 
-  app.get('/api/roblox/profile', async (_req: Request, res: Response) => {
+  app.get('/api/roblox/profile', async (req: Request, res: Response) => {
+    const forceRefresh = req.query.refresh === '1';
     const [profile, community] = await Promise.all([
-      fetchLiveRobloxProfile('lenzy_dev'),
-      fetchLiveRobloxCommunity(792884757),
+      fetchLiveRobloxProfile('lenzy_dev', forceRefresh),
+      fetchLiveRobloxCommunity(792884757, forceRefresh),
     ]);
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ ...profile, community });
   });
 
@@ -618,6 +711,10 @@ async function startServer(): Promise<void> {
     }
 
     res.json({ items: decryptedItems, ownerEmail: owner.email });
+  });
+
+  app.all('/api/*', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint topilmadi.' });
   });
 
   if (process.env.NODE_ENV !== 'production') {

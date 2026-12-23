@@ -1,112 +1,146 @@
-import { ArrowUpRight, Code2, Gamepad2, X } from 'lucide-react';
+import { ExternalLink, Gamepad2, Send } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-type Category = 'all' | 'web' | 'roblox';
+type Category = 'all' | 'telegram' | 'roblox';
 
-interface ProjectItem {
-  id: string;
-  category: 'web' | 'roblox';
-  categoryLabel: string;
-  year: string;
-  title: string;
-  summary: string;
-  architecture: string;
-  stack: string[];
-  accentColor: string;
-  blueprintLines: string[];
+interface CommunityGameApi {
+  id: number;
+  name: string;
+  description?: string;
+  placeVisits: number;
+  rootPlaceId: number | null;
+  url?: string;
+  iconUrl?: string | null;
 }
 
-const PROJECTS: ProjectItem[] = [
-  {
-    id: 'web-realtime-commerce',
-    category: 'web',
-    categoryLabel: 'Web Engineering',
-    year: '2026',
-    title: 'Real-Time SaaS & Payment Architecture',
-    summary:
-      'Yuqori yuklamali React va TypeScript web-ilova, tezkor server API va himoyalangan autentifikatsiya tizimi.',
-    architecture:
-      'Client-side virtualizatsiya, optimistik UI yangilanishlar, server-side validatsiya va shifrlangan sessiyalar bilan qurilgan.',
-    stack: ['React 19', 'TypeScript', 'Node.js', 'Tailwind CSS'],
-    accentColor: '#3B82F6',
-    blueprintLines: [
-      'POST /api/v1/checkout -> HMAC-SHA256',
-      'Edge Cache TTL: 60s · Latency < 45ms',
-      'AES-256-GCM Encrypted Payload Vault',
-    ],
-  },
-  {
-    id: 'roblox-combat-framework',
-    category: 'roblox',
-    categoryLabel: 'Roblox Studio',
-    year: '2026',
-    title: 'Server-Authoritative Luau Combat & Inventory',
-    summary:
-      'Roblox Studio uchun kechikishsiz (low-latency) jangovar tizim, anti-exploit tekshiruvlari va DataStore saqlash mexanikasi.',
-    architecture:
-      'RemoteEvent rate-limiting, server-side hitbox verifikatsiyasi, ProfileService uslubidagi sessiya qulflash va modulli Knit arxitekturasi.',
-    stack: ['Luau', 'Roblox Engine', 'DataStore2', 'Raycast'],
-    accentColor: '#60A5FA',
-    blueprintLines: [
-      'Server Hitbox Validation · 60Hz Heartbeat',
-      'Session-Locked DataStore Auto-Save',
-      'Client Predicted VFX + Smooth Tween',
-    ],
-  },
-  {
-    id: 'web-3d-configurator',
-    category: 'web',
-    categoryLabel: 'Web Engineering',
-    year: '2025',
-    title: 'Interactive WebGL 3D Glass Configurator',
-    summary:
-      'Brauzer ichida 60 FPS tezlikda ishlovchi PBR materiallar, dinamik yoritish va moslashuvchan 3D vitrina.',
-    architecture:
-      'Three.js PMREM studiya yoritilishi, dasturiy WebGL aniqlash va xotiradan toza foydalanuvchi geometriya boshqaruvi.',
-    stack: ['Three.js', 'WebGL2', 'GLSL', 'Vite'],
-    accentColor: '#94A3B8',
-    blueprintLines: [
-      'ACESFilmic ToneMapping + RoomEnvironment',
-      'InstancedMesh Draw-Call Optimization',
-      'Responsive Orbit + Touch Controls',
-    ],
-  },
-  {
-    id: 'roblox-procedural-ui',
-    category: 'roblox',
-    categoryLabel: 'Roblox Studio',
-    year: '2025',
-    title: 'Modular Roblox UI & Economy Systems',
-    summary:
-      'Har qanday ekran o‘lchamiga moslashuvchi zamonaviy Roblox GUI, do‘kon tizimi va balanslangan o‘yin iqtisodiyoti.',
-    architecture:
-      'Reaktiv komponentlar, TweenService silliq animatsiyalari, xavfsiz MarketplaceService tranzaksiya qayta ishlovi.',
-    stack: ['Luau', 'UI/UX', 'MarketplaceService', 'Roact'],
-    accentColor: '#38BDF8',
-    blueprintLines: [
-      'Scale + UIAspectRatioConstraint Grid',
-      'ProcessReceipt Idempotent Ledger',
-      'Spring-Damped Glassmorphic HUD',
-    ],
-  },
-];
+interface RealProjectCard {
+  id: string;
+  category: 'telegram' | 'roblox';
+  categoryLabel: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  imageUrl: string;
+  fallbackImageUrl?: string;
+  href: string;
+  actionLabel: string;
+  metaText: string;
+}
+
+const LENZY_COIN_PROJECT: RealProjectCard = {
+  id: 'lenzycoin-bot',
+  category: 'telegram',
+  categoryLabel: 'Telegram Bot · O‘yin',
+  title: 'LENZY COIN',
+  subtitle: '@lenzycoin_bot',
+  description: 'Tangalarni yig‘ing, darajangizni oshiring va bonuslarga ega bo‘ling.',
+  imageUrl: '/assets/lenzycoin_bot.jpg',
+  href: 'https://t.me/lenzycoin_bot',
+  actionLabel: 'Botni ochish',
+  metaText: 'Telegram · @lenzycoin_bot',
+};
+
+const DEFAULT_COMMUNITY_GAME: RealProjectCard = {
+  id: 'roblox-10117462466',
+  category: 'roblox',
+  categoryLabel: 'Roblox Community · LENZY BLOX STUDIO',
+  title: 'Realistic American RolePlay',
+  subtitle: 'LENZY BLOX STUDIO',
+  description: 'O‘zbek o‘yinchilari uchun yaratilgan realistik Amerika roleplay o‘yini.',
+  imageUrl: '/assets/roblox_rp_icon.png',
+  fallbackImageUrl: '/assets/roblox_rp_icon.png',
+  href: 'https://www.roblox.com/games/74634880709928/Realistic-American-RolePlay',
+  actionLabel: 'O‘yinni ochish',
+  metaText: 'Roblox Community',
+};
+
+function getSafeHref(raw: string | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  try {
+    const parsed = new URL(raw);
+    if (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'www.roblox.com' ||
+        parsed.hostname === 'roblox.com' ||
+        parsed.hostname === 't.me')
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    // Fallback below
+  }
+  return fallback;
+}
+
+function getGameFallbackImage(gameId: number): string | undefined {
+  if (gameId === 10117462466) {
+    return '/assets/roblox_rp_icon.png';
+  }
+  return undefined;
+}
 
 export function ProjectsSection() {
   const [filter, setFilter] = useState<Category>('all');
-  const [activeProject, setActiveProject] = useState<ProjectItem | null>(null);
+  const [communityGames, setCommunityGames] = useState<RealProjectCard[]>([
+    DEFAULT_COMMUNITY_GAME,
+  ]);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setActiveProject(null);
+    let active = true;
+    const loadCommunityGames = async () => {
+      try {
+        const res = await fetch('/api/roblox/profile', { cache: 'no-store' });
+        const contentType = res.headers.get('content-type') ?? '';
+        if (!res.ok || !contentType.includes('application/json')) return;
+        const data = (await res.json()) as {
+          community?: {
+            name?: string;
+            games?: CommunityGameApi[];
+          };
+        };
+
+        const games = data.community?.games;
+        if (!active || !Array.isArray(games) || games.length === 0) return;
+
+        const communityName = data.community?.name || 'LENZY BLOX STUDIO';
+        const mapped: RealProjectCard[] = games.map((game) => {
+          const fallbackImg = getGameFallbackImage(game.id);
+          const placeTarget = game.rootPlaceId ?? game.id;
+          const fallbackUrl = `https://www.roblox.com/games/${placeTarget}`;
+          return {
+            id: `roblox-${game.id}`,
+            category: 'roblox',
+            categoryLabel: `Roblox Community · ${communityName}`,
+            title: game.name,
+            subtitle: communityName,
+            description:
+              game.description && game.description.length > 0
+                ? game.description
+                : 'LENZY BLOX STUDIO hamjamiyatida yaratilgan Roblox o‘yini.',
+            imageUrl: game.iconUrl || fallbackImg || '',
+            fallbackImageUrl: fallbackImg,
+            href: getSafeHref(game.url, fallbackUrl),
+            actionLabel: 'O‘yinni ochish',
+            metaText: `${game.placeVisits.toLocaleString('en-US')} tashrif`,
+          };
+        });
+
+        setCommunityGames(mapped);
+      } catch {
+        // Keep verified fallback community game card
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+
+    void loadCommunityGames();
+    return () => {
+      active = false;
+    };
   }, []);
 
+  const allProjects: RealProjectCard[] = [LENZY_COIN_PROJECT, ...communityGames];
   const filtered =
-    filter === 'all' ? PROJECTS : PROJECTS.filter((item) => item.category === filter);
+    filter === 'all' ? allProjects : allProjects.filter((item) => item.category === filter);
 
   return (
     <section id="projects" className="py-20 sm:py-28 px-4 sm:px-6 border-t border-white/[0.06]">
@@ -114,14 +148,13 @@ export function ProjectsSection() {
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
           <div>
             <p className="text-xs font-medium text-blue-400 tracking-wide mb-2">
-              Tanlangan yo‘nalishlar
+              Haqiqiy loyihalar
             </p>
             <h2 className="text-3xl sm:text-4xl font-display font-bold tracking-tight text-white">
-              Web &amp; Roblox Loyihalar
+              Loyihalar
             </h2>
           </div>
 
-          {/* Interactive Segmented Filter Controls */}
           <div
             role="tablist"
             aria-label="Loyiha turlari"
@@ -130,8 +163,8 @@ export function ProjectsSection() {
             {(
               [
                 { id: 'all', label: 'Hammasi' },
-                { id: 'web', label: 'Web Engineering' },
-                { id: 'roblox', label: 'Roblox Studio' },
+                { id: 'telegram', label: 'Telegram Bot' },
+                { id: 'roblox', label: 'Roblox Community' },
               ] as const
             ).map((tab) => (
               <button
@@ -152,142 +185,94 @@ export function ProjectsSection() {
           </div>
         </div>
 
-        {/* 2-Column Glass Bento Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {filtered.map((project) => (
-            <article
-              key={project.id}
-              className="glass-panel rounded-2xl p-6 sm:p-7 flex flex-col justify-between transition-transform duration-200 hover:-translate-y-1 group"
-            >
-              <div>
-                {/* Unboxed metadata with typographic separator */}
-                <div className="flex items-center justify-between gap-4 mb-4">
-                  <div className="flex items-center gap-2 text-xs text-zinc-400">
-                    {project.category === 'web' ? (
-                      <Code2 className="w-3.5 h-3.5 text-blue-400" />
-                    ) : (
-                      <Gamepad2 className="w-3.5 h-3.5 text-blue-400" />
-                    )}
-                    <span>{project.categoryLabel}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">{project.year}</span>
-                  </div>
+          {filtered.map((project) => {
+            const showFallback = failedImages[project.id] || !project.imageUrl;
+            const imgSrc = showFallback ? project.fallbackImageUrl : project.imageUrl;
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveProject(project)}
-                    aria-label={`${project.title} tafsilotlarini ochish`}
-                    className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-white/10 bg-white/[0.03] text-zinc-300 group-hover:text-white group-hover:border-blue-500/40 transition-colors"
+            return (
+              <article
+                key={project.id}
+                className="glass-panel rounded-2xl overflow-hidden flex flex-col justify-between transition-transform duration-200 hover:-translate-y-1 group"
+              >
+                <div>
+                  {/* Real Project Artwork */}
+                  <a
+                    href={project.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`block relative aspect-[4/3] w-full overflow-hidden border-b border-white/[0.07] ${
+                      project.category === 'telegram'
+                        ? 'bg-[radial-gradient(circle_at_center,rgba(99,102,241,0.16),#06070B_72%)] flex items-center justify-center p-6'
+                        : 'bg-[#06070B]'
+                    }`}
                   >
-                    <ArrowUpRight className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <h3 className="text-xl font-display font-semibold text-white mb-2.5">
-                  {project.title}
-                </h3>
-                <p className="text-sm text-zinc-400 leading-relaxed mb-6">{project.summary}</p>
-
-                {/* Architectural Schematic Preview */}
-                <div className="rounded-xl bg-[#06070B]/90 border border-white/[0.07] p-4 mb-6 font-mono text-xs text-zinc-300 space-y-2">
-                  {project.blueprintLines.map((line) => (
-                    <div key={line} className="flex items-center gap-2.5 truncate">
-                      <span
-                        className="w-1.5 h-1.5 rounded-sm shrink-0"
-                        style={{ backgroundColor: project.accentColor }}
-                        aria-hidden="true"
+                    {imgSrc ? (
+                      <img
+                        src={imgSrc}
+                        alt={project.title}
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedImages((prev) => ({ ...prev, [project.id]: true }))
+                        }
+                        className={
+                          project.category === 'telegram'
+                            ? 'w-full h-full max-w-[290px] max-h-[290px] object-contain rounded-full shadow-[0_20px_50px_-10px_rgba(0,0,0,0.85)] transition-transform duration-300 group-hover:scale-[1.04]'
+                            : 'w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]'
+                        }
                       />
-                      <span className="truncate">{line}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 via-[#0A0D16] to-blue-950/50">
+                        {project.category === 'telegram' ? (
+                          <Send className="w-10 h-10 text-blue-400 mb-2" />
+                        ) : (
+                          <Gamepad2 className="w-10 h-10 text-blue-400 mb-2" />
+                        )}
+                        <span className="text-xs font-mono text-zinc-300">{project.title}</span>
+                      </div>
+                    )}
+                  </a>
 
-              <div className="flex items-center justify-between gap-4 pt-4 border-t border-white/[0.06]">
-                <p className="text-xs text-zinc-400 truncate">
-                  {project.stack.join(' · ')}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveProject(project)}
-                  className="text-xs font-medium text-blue-400 hover:text-blue-300 whitespace-nowrap shrink-0 transition-colors"
-                >
-                  Batafsil
-                </button>
-              </div>
-            </article>
-          ))}
+                  <div className="p-6 sm:p-7">
+                    <div className="flex items-center gap-2 text-xs text-zinc-400 mb-3">
+                      {project.category === 'telegram' ? (
+                        <Send className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                      ) : (
+                        <Gamepad2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                      )}
+                      <span className="truncate">{project.categoryLabel}</span>
+                    </div>
+
+                    <h3 className="text-xl sm:text-2xl font-display font-bold text-white mb-1">
+                      {project.title}
+                    </h3>
+                    <p className="text-xs font-mono text-blue-400 mb-3">{project.subtitle}</p>
+                    <p className="text-sm text-zinc-400 leading-relaxed whitespace-pre-line">
+                      {project.description}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="px-6 sm:px-7 pb-6 sm:pb-7 pt-4 border-t border-white/[0.06] flex items-center justify-between gap-4">
+                  <span className="text-xs font-mono tabular-nums text-zinc-400 truncate">
+                    {project.metaText}
+                  </span>
+
+                  <a
+                    href={project.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>{project.actionLabel}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              </article>
+            );
+          })}
         </div>
       </div>
-
-      {/* Project Architecture Modal */}
-      {activeProject && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="project-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
-          onClick={() => setActiveProject(null)}
-        >
-          <div
-            className="glass-panel rounded-2xl max-w-xl w-full p-6 sm:p-8 relative"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => setActiveProject(null)}
-              aria-label="Oynani yopish"
-              className="absolute top-5 right-5 w-10 h-10 rounded-xl border border-white/10 bg-white/[0.04] text-zinc-300 hover:text-white flex items-center justify-center transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-
-            <div className="flex items-center gap-2 text-xs text-zinc-400 mb-3">
-              <span>{activeProject.categoryLabel}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">{activeProject.year}</span>
-            </div>
-
-            <h3
-              id="project-modal-title"
-              className="text-2xl font-display font-bold text-white pr-10 mb-3"
-            >
-              {activeProject.title}
-            </h3>
-
-            <p className="text-sm text-zinc-300 leading-relaxed mb-5">{activeProject.summary}</p>
-
-            <div className="rounded-xl bg-[#06070B] border border-white/[0.08] p-4 mb-5">
-              <p className="text-xs font-medium text-zinc-400 mb-2">Arxitektura yondashuvi</p>
-              <p className="text-sm text-zinc-200 leading-relaxed">{activeProject.architecture}</p>
-            </div>
-
-            <div className="rounded-xl bg-[#06070B] border border-white/[0.08] p-4 font-mono text-xs text-zinc-300 space-y-2 mb-6">
-              {activeProject.blueprintLines.map((line) => (
-                <div key={line} className="flex items-center gap-2.5">
-                  <span
-                    className="w-1.5 h-1.5 rounded-sm shrink-0"
-                    style={{ backgroundColor: activeProject.accentColor }}
-                    aria-hidden="true"
-                  />
-                  <span>{line}</span>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-white/[0.08]">
-              <p className="text-xs text-zinc-400">{activeProject.stack.join(' · ')}</p>
-              <a
-                href="#contact"
-                onClick={() => setActiveProject(null)}
-                className="px-4 py-2 text-xs font-semibold rounded-xl bg-blue-600 hover:bg-blue-500 text-white transition-colors whitespace-nowrap"
-              >
-                Loyiha buyurtma qilish
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
     </section>
   );
 }

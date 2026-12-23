@@ -1,4 +1,6 @@
 import {
+  Check,
+  Copy,
   ExternalLink,
   Gamepad2,
   RefreshCw,
@@ -13,6 +15,7 @@ interface RobloxGameItem {
   name: string;
   placeVisits: number;
   rootPlaceId: number | null;
+  url?: string;
 }
 
 interface RobloxCommunityData {
@@ -52,46 +55,123 @@ interface RobloxProfileData {
   community?: RobloxCommunityData;
 }
 
+const DEFAULT_PROFILE_URL = 'https://www.roblox.com/users/11153983871/profile';
+const DEFAULT_COMMUNITY_URL = 'https://www.roblox.com/communities/792884757/LENZY-BLOX-STUDIO';
+
+const UZ_MONTHS = [
+  'yanvar',
+  'fevral',
+  'mart',
+  'aprel',
+  'may',
+  'iyun',
+  'iyul',
+  'avgust',
+  'sentabr',
+  'oktabr',
+  'noyabr',
+  'dekabr',
+];
+
+function formatUzDate(isoDate: string | null | undefined): string | null {
+  if (!isoDate) return null;
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return null;
+  const day = date.getUTCDate();
+  const month = UZ_MONTHS[date.getUTCMonth()] ?? '';
+  const year = date.getUTCFullYear();
+  return `${day}-${month}, ${year}`;
+}
+
+function getSafeRobloxUrl(raw: string | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  try {
+    const parsed = new URL(raw);
+    if (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'www.roblox.com' || parsed.hostname === 'roblox.com')
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    // Fallback below
+  }
+  return fallback;
+}
+
+function getGameUrl(game: RobloxGameItem): string {
+  const placeTarget = game.rootPlaceId ?? game.id;
+  const slug =
+    game.name
+      .trim()
+      .replace(/[^a-zA-Z0-9\s-]/g, '')
+      .replace(/\s+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '') || 'Experience';
+  const fallback = `https://www.roblox.com/games/${placeTarget}/${encodeURIComponent(slug)}`;
+  return getSafeRobloxUrl(game.url, fallback);
+}
+
 export function RobloxShowcase() {
   const [profile, setProfile] = useState<RobloxProfileData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
   const [communityIconError, setCommunityIconError] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const loadProfile = useCallback(async () => {
+  const loadProfile = useCallback(async (forceRefresh = false) => {
     setLoading(true);
+    setFetchError(false);
     setAvatarError(false);
     setCommunityIconError(false);
     try {
-      const res = await fetch('/api/roblox/profile');
-      if (res.ok) {
-        const data = (await res.json()) as RobloxProfileData;
-        setProfile(data);
+      const endpoint = forceRefresh ? '/api/roblox/profile?refresh=1' : '/api/roblox/profile';
+      const res = await fetch(endpoint, { cache: 'no-store' });
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        setFetchError(true);
+        return;
       }
+      const data = (await res.json()) as RobloxProfileData;
+      setProfile(data);
     } catch {
-      // Fallback handled cleanly below
+      setFetchError(true);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadProfile();
+    void loadProfile(false);
   }, [loadProfile]);
 
-  const formattedJoinDate = profile?.created
-    ? new Date(profile.created).toLocaleDateString('uz-UZ', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      })
-    : null;
+  const handleCopyUrl = async (key: string, url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      // Clipboard blocked silently
+    }
+  };
 
-  const profileUrl =
-    profile?.profileUrl ?? 'https://www.roblox.com/search/users?keyword=lenzy_dev';
+  const formattedJoinDate = formatUzDate(profile?.created);
+  const profileUrl = getSafeRobloxUrl(profile?.profileUrl, DEFAULT_PROFILE_URL);
   const community = profile?.community;
-  const communityLink =
-    community?.shareUrl ?? 'https://www.roblox.com/share/g/792884757';
+  const communityLink = getSafeRobloxUrl(community?.communityUrl, DEFAULT_COMMUNITY_URL);
+
+  const hasFollowers =
+    profile?.followersCount !== null && profile?.followersCount !== undefined;
+  const hasFriends = profile?.friendsCount !== null && profile?.friendsCount !== undefined;
+  const thirdStatLabel = hasFollowers ? 'Kuzatuvchilar' : hasFriends ? 'Do‘stlar' : 'Kuzatuvchilar';
+  const thirdStatValue = loading
+    ? '...'
+    : hasFollowers
+      ? profile!.followersCount!.toLocaleString('en-US')
+      : hasFriends
+        ? profile!.friendsCount!.toLocaleString('en-US')
+        : '—';
 
   return (
     <section id="roblox" className="py-20 sm:py-28 px-4 sm:px-6 border-t border-white/[0.06]">
@@ -108,7 +188,7 @@ export function RobloxShowcase() {
 
           <button
             type="button"
-            onClick={() => void loadProfile()}
+            onClick={() => void loadProfile(true)}
             disabled={loading}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] text-xs font-medium text-zinc-200 transition-colors self-start sm:self-auto whitespace-nowrap shrink-0 disabled:opacity-50"
           >
@@ -159,7 +239,7 @@ export function RobloxShowcase() {
                   @{profile?.username || 'lenzy_dev'}
                 </p>
 
-                <div className="mt-4 flex flex-wrap items-center gap-3">
+                <div className="mt-4 flex items-center gap-2">
                   <a
                     href={profileUrl}
                     target="_blank"
@@ -169,6 +249,19 @@ export function RobloxShowcase() {
                     <span>Roblox Profilni Ochish</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyUrl('profile', profileUrl)}
+                    aria-label="Roblox profil havolasini nusxalash"
+                    title="Havolani nusxalash"
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] text-zinc-300 hover:text-white transition-colors shrink-0"
+                  >
+                    {copiedKey === 'profile' ? (
+                      <Check className="w-4 h-4 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-4 h-4" />
+                    )}
+                  </button>
                 </div>
               </div>
             </div>
@@ -187,20 +280,14 @@ export function RobloxShowcase() {
                   <p className="text-sm sm:text-base font-mono tabular-nums font-medium text-white truncate">
                     {loading
                       ? 'Yuklanmoqda...'
-                      : profile?.userId
-                        ? String(profile.userId)
-                        : 'lenzy_dev'}
+                      : String(profile?.userId ?? 11153983871)}
                   </p>
                 </div>
 
                 <div className="col-span-2 sm:col-span-1 rounded-xl bg-[#06070B]/85 border border-white/[0.08] p-4">
-                  <p className="text-xs text-zinc-400 mb-1">Kuzatuvchilar</p>
+                  <p className="text-xs text-zinc-400 mb-1">{thirdStatLabel}</p>
                   <p className="text-sm sm:text-base font-mono tabular-nums font-medium text-white">
-                    {loading
-                      ? '...'
-                      : profile?.followersCount !== null && profile?.followersCount !== undefined
-                        ? profile.followersCount.toLocaleString('en-US')
-                        : 'Jonli profil'}
+                    {thirdStatValue}
                   </p>
                 </div>
               </div>
@@ -231,14 +318,15 @@ export function RobloxShowcase() {
                       {profile.games.slice(0, 4).map((game) => (
                         <a
                           key={game.id}
-                          href={`https://www.roblox.com/games/${game.rootPlaceId ?? game.id}`}
+                          href={getGameUrl(game)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] text-xs text-zinc-200 transition-colors"
+                          className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] text-xs text-zinc-200 transition-colors"
                         >
                           <span className="truncate font-medium">{game.name}</span>
-                          <span className="font-mono tabular-nums text-zinc-400 shrink-0">
-                            {game.placeVisits.toLocaleString('en-US')}
+                          <span className="font-mono tabular-nums text-zinc-400 shrink-0 flex items-center gap-1">
+                            <span>{game.placeVisits.toLocaleString('en-US')}</span>
+                            <ExternalLink className="w-3 h-3 opacity-60" />
                           </span>
                         </a>
                       ))}
@@ -249,9 +337,11 @@ export function RobloxShowcase() {
                 <div className="mt-4 pt-3 border-t border-white/[0.06] flex items-center gap-2 text-xs text-zinc-400">
                   <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0" />
                   <span>
-                    {profile?.available
-                      ? 'Ma’lumotlar to‘g‘ridan-to‘g‘ri rasmiy Roblox API orqali olindi.'
-                      : 'Roblox profil havolasi faol — tugma orqali ochishingiz mumkin.'}
+                    {fetchError
+                      ? 'Jonli API javob bermadi — rasmiy Roblox havolalari faol.'
+                      : profile?.available
+                        ? 'Ma’lumotlar to‘g‘ridan-to‘g‘ri rasmiy Roblox API orqali olindi.'
+                        : 'Roblox profil havolasi faol — tugma orqali ochishingiz mumkin.'}
                   </span>
                 </div>
               </div>
@@ -298,7 +388,7 @@ export function RobloxShowcase() {
                     : 'Rasmiy Roblox Studio guruhi'}
                 </p>
 
-                <div className="mt-4 flex flex-wrap items-center gap-3">
+                <div className="mt-4 flex items-center gap-2">
                   <a
                     href={communityLink}
                     target="_blank"
@@ -308,6 +398,19 @@ export function RobloxShowcase() {
                     <span>Community’ga Qo‘shilish</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyUrl('community', communityLink)}
+                    aria-label="Community havolasini nusxalash"
+                    title="Havolani nusxalash"
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] text-zinc-300 hover:text-white transition-colors shrink-0"
+                  >
+                    {copiedKey === 'community' ? (
+                      <Check className="w-4 h-4 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-4 h-4" />
+                    )}
+                  </button>
                 </div>
               </div>
             </div>
@@ -321,7 +424,7 @@ export function RobloxShowcase() {
                       ? '...'
                       : community?.memberCount !== null && community?.memberCount !== undefined
                         ? community.memberCount.toLocaleString('en-US')
-                        : 'Ochiq'}
+                        : '—'}
                   </p>
                 </div>
 
@@ -344,7 +447,7 @@ export function RobloxShowcase() {
                 <span className="block text-xs font-medium text-zinc-400 mb-2">
                   Community haqida
                 </span>
-                <p className="text-sm text-zinc-300 leading-relaxed">
+                <p className="text-sm text-zinc-300 leading-relaxed whitespace-pre-line">
                   {community?.description
                     ? community.description
                     : 'LENZY BLOX STUDIO rasmiy Roblox hamjamiyati — yangi o‘yinlar, yangilanishlar va tajribalar markazi.'}
@@ -359,7 +462,7 @@ export function RobloxShowcase() {
                       {community.games.map((game) => (
                         <a
                           key={game.id}
-                          href={`https://www.roblox.com/games/${game.rootPlaceId ?? game.id}`}
+                          href={getGameUrl(game)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] text-xs text-zinc-200 transition-colors"
